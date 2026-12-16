@@ -4,6 +4,8 @@ workflows:
     instance_type: mac_mini_m2
     max_build_duration: 60
     environment:
+      groups:
+        - Sxsg
       vars:
         NXNATIVE_REPO: "mianmuhammadse/nxnative"
         PROGRAM_INDEX: "0"

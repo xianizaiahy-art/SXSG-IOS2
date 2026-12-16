@@ -50,9 +50,9 @@ workflows:
           DLC_DIR="$CM_BUILD_DIR/sxsg-dlc"
           mkdir -p "$GAME_DIR" "$DLC_DIR"
           GDOWN="$CM_BUILD_DIR/nx-venv/bin/gdown"
-          "$GDOWN" --fuzzy "$SXSG_BASE_NSP_URL" -O "$GAME_DIR/"
+          "$GDOWN" "$SXSG_BASE_NSP_URL" -O "$GAME_DIR/"
           if [ -n "${SXSG_UPDATE_NSP_URL:-}" ]; then
-            "$GDOWN" --fuzzy "$SXSG_UPDATE_NSP_URL" -O "$GAME_DIR/"
+            "$GDOWN" "$SXSG_UPDATE_NSP_URL" -O "$GAME_DIR/"
           fi
           if [ -n "${SXSG_DLC_FOLDER_URL:-}" ]; then
             "$GDOWN" --folder "$SXSG_DLC_FOLDER_URL" -O "$DLC_DIR"

@@ -1,0 +1,130 @@
+workflows:
+  build-sxsg-ipa:
+    name: Build SXSG IPA (Separate Program)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      vars:
+        NXNATIVE_REPO: "mianmuhammadse/nxnative"
+        NXNATIVE_REF: "72e83427e6c587d918332691c98e7e1f9df65bc4"
+        PROGRAM_INDEX: "0"
+        # "0" = Shadow Generations | "1" = Sonic Generations
+      xcode: latest
+    scripts:
+      - name: Check disk space & Metal toolchain
+        script: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild -downloadComponent MetalToolchain || true
+          rm -rf "$HOME/Library/Developer/CoreSimulator/Profiles/Runtimes"/* 2>/dev/null || true
+          df -h /
+
+      - name: Clone nxnative No-BC fork
+        script: |
+          set -euo pipefail
+          python3 -c '
+          import os, subprocess
+          repo = os.environ["NXNATIVE_REPO"]
+          ref = os.environ["NXNATIVE_REF"]
+          host = "github.com"
+          url = f"https://{host}/{repo}.git"
+          subprocess.run(["git", "clone", url, "nxnative"], check=True)
+          subprocess.run(["git", "-C", "nxnative", "checkout", ref], check=True)
+          '
+
+      - name: Install Python 3.12, xcodegen, zstd & glslang
+        script: |
+          set -euo pipefail
+          brew install python@3.12 xcodegen zstd glslang
+          PY312="$(brew --prefix python@3.12)/bin/python3.12"
+          "$PY312" -m venv "$CM_BUILD_DIR/nx-venv"
+          "$CM_BUILD_DIR/nx-venv/bin/python" -m pip install --no-cache-dir --upgrade pip
+          "$CM_BUILD_DIR/nx-venv/bin/python" -m pip install --no-cache-dir lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd gdown
+
+      - name: Download SXSG files & write prod.keys
+        script: |
+          set -euo pipefail
+          for req in SXSG_BASE_NSP_URL PROD_KEYS; do
+            test -n "${!req:-}" || { echo "Missing required Codemagic environment variable: $req"; exit 1; }
+          done
+          GAME_DIR="$CM_BUILD_DIR/sxsg-game"
+          DLC_DIR="$CM_BUILD_DIR/sxsg-dlc"
+          mkdir -p "$GAME_DIR" "$DLC_DIR"
+          GDOWN="$CM_BUILD_DIR/nx-venv/bin/gdown"
+          "$GDOWN" --fuzzy "$SXSG_BASE_NSP_URL" -O "$GAME_DIR/"
+          if [ -n "${SXSG_UPDATE_NSP_URL:-}" ]; then
+            "$GDOWN" --fuzzy "$SXSG_UPDATE_NSP_URL" -O "$GAME_DIR/"
+          fi
+          if [ -n "${SXSG_DLC_FOLDER_URL:-}" ]; then
+            "$GDOWN" --folder "$SXSG_DLC_FOLDER_URL" -O "$DLC_DIR"
+            find "$DLC_DIR" -type f \( -iname '*.nsp' -o -iname '*.nsz' -o -iname '*.xci' -o -iname '*.xcz' \) -exec cp {} "$GAME_DIR/" \;
+          fi
+          rm -rf "$DLC_DIR"
+          printf '%s' "$PROD_KEYS" > "$CM_BUILD_DIR/prod.keys"
+          chmod 600 "$CM_BUILD_DIR/prod.keys"
+          test -s "$CM_BUILD_DIR/prod.keys"
+          ls -lh "$GAME_DIR"
+          df -h /
+
+      - name: Decompress NSZ/XCZ archives if present
+        script: |
+          set -euo pipefail
+          "$CM_BUILD_DIR/nx-venv/bin/python" - <<'PY'
+          import os, shutil, subprocess, sys
+          from pathlib import Path
+          root = Path(os.environ['CM_BUILD_DIR'])
+          dest = root / 'sxsg-game'
+          for src in sorted(p for p in dest.iterdir() if p.suffix.lower() in ('.nsz', '.xcz')):
+              ext = '.nsp' if src.suffix.lower() == '.nsz' else '.xci'
+              work = dest / '.decompress' / src.stem
+              out = work / 'out'
+              out.mkdir(parents=True, exist_ok=True)
+              (work / 'keys.txt').symlink_to(root / 'prod.keys')
+              actual = src
+              if src.suffix != src.suffix.lower():
+                  links = work / 'source'
+                  links.mkdir()
+                  actual = links / (src.stem + src.suffix.lower())
+                  os.link(src, actual)
+              code = "import sys; sys.argv[0] = 'nsz'; from nsz import main; main()"
+              subprocess.run([sys.executable, '-c', code, '-D', '-o', str(out), str(actual)], cwd=work, check=True)
+              made = out / (src.stem + ext)
+              if not made.is_file() or made.stat().st_size == 0:
+                  raise RuntimeError(f'Failed to decompress {src.name}')
+              made.replace(dest / made.name)
+              src.unlink()
+              shutil.rmtree(work, ignore_errors=True)
+          PY
+          ls -lh "$CM_BUILD_DIR/sxsg-game"
+          df -h /
+
+      - name: Build SXSG Program IPA (A14+ Optimized) & package as ZIP
+        script: |
+          set -euo pipefail
+          cd nxnative
+          cat << 'EOF' > "$CM_BUILD_DIR/record.env"
+          DM_NO_BC_ASTC=all
+          DM_PICTURE_FIT=fit
+          DM_PSO_MTL4=0
+          DM_PSO_PREBUILD=1
+          DM_NVN_ENC_THREAD=1
+          DM_FPS_HOLD=on
+          DM_PRESENT_SNAP=1
+          DM_LANG=en-US
+          DM_FRAMEGEN=0
+          EOF
+          "$CM_BUILD_DIR/nx-venv/bin/python" scripts/build_ipa_from_nsp.py \
+            "$CM_BUILD_DIR/sxsg-game" \
+            -k "$CM_BUILD_DIR/prod.keys" \
+            --program "$PROGRAM_INDEX" \
+            --language en-US \
+            --allow-other-metal \
+            --env-file "$CM_BUILD_DIR/record.env" \
+            --no-keep-extracted \
+            -o "$CM_BUILD_DIR/SXSG-Prog${PROGRAM_INDEX}.ipa"
+          rm -rf "$CM_BUILD_DIR/sxsg-game" "$CM_BUILD_DIR/prod.keys"
+          cd "$CM_BUILD_DIR"
+          zip -q "SXSG-Prog${PROGRAM_INDEX}.zip" "SXSG-Prog${PROGRAM_INDEX}.ipa"
+          rm -f "SXSG-Prog${PROGRAM_INDEX}.ipa"
+    artifacts:
+      - SXSG-Prog*.zip

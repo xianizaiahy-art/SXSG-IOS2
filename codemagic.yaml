@@ -6,7 +6,6 @@ workflows:
     environment:
       vars:
         NXNATIVE_REPO: "mianmuhammadse/nxnative"
-        NXNATIVE_REF: "72e83427e6c587d918332691c98e7e1f9df65bc4"
         PROGRAM_INDEX: "0"
         # "0" = Shadow Generations | "1" = Sonic Generations
       xcode: latest
@@ -25,11 +24,9 @@ workflows:
           python3 -c '
           import os, subprocess
           repo = os.environ["NXNATIVE_REPO"]
-          ref = os.environ["NXNATIVE_REF"]
           host = "github.com"
           url = f"https://{host}/{repo}.git"
-          subprocess.run(["git", "clone", url, "nxnative"], check=True)
-          subprocess.run(["git", "-C", "nxnative", "checkout", ref], check=True)
+          subprocess.run(["git", "clone", "--depth", "1", url, "nxnative"], check=True)
           '
 
       - name: Install Python 3.12, xcodegen, zstd & glslang
